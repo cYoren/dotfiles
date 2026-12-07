@@ -27,4 +27,10 @@
   // Example: replace the default About action by reusing the same id. Existing
   // fields are kept unless overridden.
   // "about": {"icon":"","label":"About","action":"omarchy-launch-or-focus-tui \"zsh -c 'fastfetch; read -k 1'\""},
+
+  // Background (SUPER + CTRL + SPACE, or "wallpaper" in the launcher) opens
+  // ASCII Paper, the wallpaper app this desktop runs, instead of Omarchy's
+  // still-image picker. A still image would sit behind the live asciipaper
+  // layer anyway, so the picker had nothing to offer here.
+  "appearance.background": {"action":"uwsm-app -- asciipaper --studio"},
 }
