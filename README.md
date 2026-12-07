@@ -33,6 +33,10 @@ asciipaper set plasma-mine-9          # choose it and restart the service
 systemctl --user status asciipaper
 ```
 
+Omarchy's Background row (`SUPER + CTRL + SPACE`, or `wallpaper` in the launcher) is remapped in
+`.config/omarchy/extensions/omarchy-menu.jsonc` to open the ASCII Paper studio. A still image behind
+a live asciipaper layer never showed, so the row now opens the picker for the wallpaper that runs.
+
 It is cheap by design: one full screen quad per frame, 9 fps when idle, and it pauses while a
 fullscreen window covers the monitor, which on Hyprland includes the lock screen. On a 680M that
 matters more than it sounds. `asciipaper layers` reports exactly what the running session is doing,
