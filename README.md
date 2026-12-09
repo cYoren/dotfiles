@@ -88,10 +88,12 @@ name that home. A slot whose home is not signed in keeps its old token and is re
 filled with another seat's token. Two slots on one home, or two homes signed in as the same user,
 are reported as one seat with one quota. Everything lands in `refresh-status.json`.
 
-`codex-token-refresh.timer` runs it every six hours and three minutes after boot; it refreshes only
-when a token has an hour or less left, so most runs cost nothing.
+`codex-token-refresh.timer` runs it every six hours and three minutes after boot; it refreshes a
+token once it has eight hours or less left, so no token can lapse between two runs and most runs cost
+nothing. `scripts/restore.sh` enables the timer; on a machine set up by hand:
 
 ```sh
+systemctl --user enable --now codex-token-refresh.timer
 ~/.config/opencode/codex/refresh.py --force --verify   # refresh now, prove every slot still answers
 cat ~/.config/opencode/codex/refresh-status.json
 python3 ~/.config/opencode/codex/test_refresh.py       # offline check, no network

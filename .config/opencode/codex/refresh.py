@@ -48,7 +48,9 @@ STATUS_PATH = os.path.join(CODEX_DIR, "refresh-status.json")
 TOKEN_URL = "https://auth.openai.com/oauth/token"
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 SCOPE = "openid profile email offline_access"
-REFRESH_MARGIN = 3600
+# Larger than the timer interval (6h) plus slack, so a token never expires
+# between two runs.
+REFRESH_MARGIN = 8 * 3600
 BACKEND = "https://chatgpt.com/backend-api/codex/responses"
 
 
@@ -216,6 +218,10 @@ def refresh_home(home: str, force: bool) -> dict:
             detail = exc.read(400).decode("utf-8", "replace").strip()
             action = relogin if exc.code in (400, 401, 403) else "retry later"
             return {"ok": False, "error": f"http {exc.code}: {detail}", "action": action}
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            # DNS, connection, timeout or a garbled body: this seat fails, the
+            # others still run, and the next timer run retries.
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "action": "retry later"}
 
         access = payload.get("access_token") or ""
         if not access:
