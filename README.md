@@ -73,27 +73,40 @@ static ChatGPT access token, read from `~/.config/opencode/codex/<n>.token` thro
 behind those providers fails until someone signs in again by hand, and the file still looks valid
 because its JWT expiry is in the future.
 
-`refresh.py` refreshes through Codex's own OAuth client, `app_EMoamEEZ73f0CkXaXp7hrann` at
-`https://auth.openai.com/oauth/token`, and does three things. It writes the rotated refresh token
-back to `~/.codex/auth.json`, so the Codex CLI keeps its login. It rewrites every slot whose
-account ID matches the account in `auth.json`. It records the outcome, including the exact error,
-in `refresh-status.json`.
+Every slot is its own seat in the same ChatGPT Team workspace, so all five share one
+workspace account ID. That ID cannot tell the seats apart; only the Codex home that signed each
+seat in can. `meta.json` maps each slot to its home (`"home"`, default `~/.codex`):
+
+```json
+{"1": {"home": "~/.local/state/omarchy/agents/accounts/codex/1-codex"}, "4": {"home": "~/.codex"}}
+```
+
+`refresh.py` refreshes each home through Codex's own OAuth client, `app_EMoamEEZ73f0CkXaXp7hrann`
+at `https://auth.openai.com/oauth/token`, writes the rotated refresh token back to that home's
+`auth.json` (so the Codex CLI keeps its login), and gives the access token only to the slots that
+name that home. A slot whose home is not signed in keeps its old token and is reported, never
+filled with another seat's token. Two slots on one home, or two homes signed in as the same user,
+are reported as one seat with one quota. Everything lands in `refresh-status.json`.
 
 `codex-token-refresh.timer` runs it every six hours and three minutes after boot; it refreshes only
-when the token has an hour or less left, so most runs cost nothing.
+when a token has an hour or less left, so most runs cost nothing.
 
 ```sh
 ~/.config/opencode/codex/refresh.py --force --verify   # refresh now, prove every slot still answers
 cat ~/.config/opencode/codex/refresh-status.json
+python3 ~/.config/opencode/codex/test_refresh.py       # offline check, no network
 ```
 
-The tokens themselves are not in this repository. When `refresh-status.json` reports HTTP 400 or 401
-the refresh token is dead and only a real login fixes it:
+The tokens themselves are not in this repository. Sign each seat in once, in its own home, then
+let the script copy the tokens into the slots:
 
 ```sh
-codex login --device-auth   # follow the printed link and code
-~/.config/opencode/codex/refresh.py   # copy the new token into the slots
+omarchy-agent-account-add codex 1-codex   # repeat for 2-codex, 3-codex, 5-codex; 4-codex is ~/.codex
+~/.config/opencode/codex/refresh.py --verify
 ```
+
+When `refresh-status.json` reports HTTP 400 or 401 for a slot, its refresh token is dead; the
+status names the `CODEX_HOME=… codex login --device-auth` command that fixes it.
 
 ## Mine and not mine
 

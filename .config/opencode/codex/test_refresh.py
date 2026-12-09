@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Offline check for refresh.py: each slot gets only its own home's token.
+
+Runs refresh.py against a throwaway HOME with unexpired fake tokens, so no
+network call is made. Usage: python3 test_refresh.py
+"""
+import base64, json, os, subprocess, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def jwt(user: str) -> str:
+    enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+    claims = {"exp": int(time.time()) + 86400, "https://api.openai.com/auth": {"chatgpt_user_id": user}}
+    return enc({"alg": "none"}) + "." + enc(claims) + ".x"
+
+
+with tempfile.TemporaryDirectory() as home:
+    codex_dir = os.path.join(home, ".config", "opencode", "codex")
+    os.makedirs(codex_dir)
+    tokens = {}
+    for name, user in [(".codex", "seat-4"), ("seat1", "seat-1"), ("dup", "seat-4")]:
+        os.makedirs(os.path.join(home, name))
+        tokens[name] = jwt(user)
+        auth = {"tokens": {"access_token": tokens[name], "refresh_token": "r", "account_id": "same-workspace"}}
+        json.dump(auth, open(os.path.join(home, name, "auth.json"), "w"))
+    meta = {
+        "1": {"home": os.path.join(home, "seat1")},
+        "2": {"home": os.path.join(home, "not-signed-in")},
+        "3": {"home": os.path.join(home, "dup")},
+        "4": {},
+    }
+    json.dump(meta, open(os.path.join(codex_dir, "meta.json"), "w"))
+    open(os.path.join(codex_dir, "2.token"), "w").write("OLD")
+
+    env = dict(os.environ, HOME=home)
+    run = subprocess.run([sys.executable, "-I", os.path.join(HERE, "refresh.py")], env=env, capture_output=True, text=True)
+    read = lambda slot: open(os.path.join(codex_dir, f"{slot}.token")).read()
+    status = json.load(open(os.path.join(codex_dir, "refresh-status.json")))
+
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert read(1) == tokens["seat1"]
+    assert read(2) == "OLD", "a slot with no login must keep its token, never borrow another seat's"
+    assert read(3) == tokens["dup"]
+    assert read(4) == tokens[".codex"]
+    assert not status["slots"]["2"]["ok"]
+    assert any("same user" in w for w in status["warnings"]), status["warnings"]
+    print("ok")

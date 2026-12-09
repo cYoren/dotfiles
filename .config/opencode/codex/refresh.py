@@ -7,10 +7,17 @@ opencode providers in opencode.json read a static bearer token from
 the backend invalidates it, every codex-<n> model fails until someone logs in
 again by hand.
 
-This script refreshes through the Codex OAuth client, writes the rotated
-refresh token back to auth.json (so the Codex CLI keeps working), and rewrites
-every slot in meta.json whose account matches. Run it from the systemd timer
-codex-token-refresh.timer, or by hand:
+Every slot is its own ChatGPT seat with its own Codex home. meta.json maps
+each slot to that home (key "home", default ~/.codex); the home's auth.json
+holds the seat's rotating refresh token. Seats in one Team workspace share the
+workspace's account ID, so the account ID never decides which slot a token
+belongs to: only the slot's own home does. Each home is refreshed through the
+Codex OAuth client, its rotated refresh token is written back to that home's
+auth.json (so the Codex CLI keeps working), and only the slots that name that
+home get its access token. Sign a seat in with
+`omarchy-agent-account-add codex <label>` and point its slot's "home" at the
+account directory. Run it from the systemd timer codex-token-refresh.timer, or
+by hand:
 
     refresh.py            refresh if the token expires within an hour
     refresh.py --force    refresh now
@@ -33,8 +40,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 HOME = os.path.expanduser("~")
-AUTH_PATH = os.path.join(HOME, ".codex", "auth.json")
-AUTH_LOCK = os.path.join(HOME, ".codex", "auth.json.lock")
+DEFAULT_HOME = os.path.join(HOME, ".codex")
 CODEX_DIR = os.path.join(HOME, ".config", "opencode", "codex")
 META_PATH = os.path.join(CODEX_DIR, "meta.json")
 STATUS_PATH = os.path.join(CODEX_DIR, "refresh-status.json")
@@ -158,24 +164,78 @@ def verify(access_token: str, account_id: str) -> str:
         return f"http {exc.code}: {detail}"
 
 
-def sync_slots(access_token: str, account_id: str) -> list[str]:
-    meta = read_json(META_PATH)
-    exp = token_expiry(access_token)
-    updated = []
+def slot_homes(meta: dict) -> dict[str, list[str]]:
+    """Group slots by the Codex home that signs them in."""
+    homes: dict[str, list[str]] = {}
     for slot, entry in sorted(meta.items()):
-        path = entry.get("token") or os.path.join(CODEX_DIR, f"{slot}.token")
-        if not os.path.abspath(path).startswith(CODEX_DIR + os.sep):
-            continue
-        if entry.get("account") not in (None, account_id):
-            log(f"slot {slot}: account {entry['account']} != {account_id}, skipped")
-            continue
-        write_secret(path, access_token)
-        entry["account"] = account_id
-        entry["exp"] = exp
-        entry["token"] = path
-        updated.append(slot)
-    write_json_atomic(META_PATH, meta, mode=0o644)
-    return updated
+        home = os.path.expanduser(entry.get("home") or DEFAULT_HOME)
+        homes.setdefault(home, []).append(slot)
+    return homes
+
+
+def write_slot(meta: dict, slot: str, access_token: str, account_id: str) -> bool:
+    entry = meta[slot]
+    path = entry.get("token") or os.path.join(CODEX_DIR, f"{slot}.token")
+    if not os.path.abspath(path).startswith(CODEX_DIR + os.sep):
+        log(f"slot {slot}: token path {path} is outside {CODEX_DIR}, skipped")
+        return False
+    write_secret(path, access_token)
+    entry["account"] = account_id
+    entry["user"] = jwt_claims(access_token).get("https://api.openai.com/auth", {}).get("chatgpt_user_id", "")
+    entry["exp"] = token_expiry(access_token)
+    entry["token"] = path
+    return True
+
+
+def refresh_home(home: str, force: bool) -> dict:
+    """Refresh one Codex home. Returns {ok, access, account, refreshed, error, action}."""
+    auth_path = os.path.join(home, "auth.json")
+    if not os.path.exists(auth_path):
+        return {"ok": False, "error": f"no {auth_path}", "action": "omarchy-agent-account-add codex <label>"}
+    lock_fh = open(os.path.join(home, "auth.json.lock"), "a+")
+    fcntl.flock(lock_fh, fcntl.LOCK_EX)
+    try:
+        auth = read_json(auth_path)
+        tokens = auth.get("tokens") or {}
+        access = tokens.get("access_token", "")
+        refresh = tokens.get("refresh_token", "")
+        account_id = tokens.get("account_id", "")
+        relogin = f"CODEX_HOME={home} codex login --device-auth"
+        if not refresh:
+            return {"ok": False, "error": "no refresh token in auth.json", "action": relogin}
+
+        remaining = token_expiry(access) - int(time.time())
+        if not force and remaining > REFRESH_MARGIN:
+            log(f"{home}: token valid for {remaining // 60} min, no refresh needed")
+            return {"ok": True, "access": access, "account": account_id, "refreshed": False}
+
+        log(f"{home}: refreshing (token expires in {remaining // 60} min)")
+        try:
+            payload = refresh_tokens(refresh)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(400).decode("utf-8", "replace").strip()
+            action = relogin if exc.code in (400, 401, 403) else "retry later"
+            return {"ok": False, "error": f"http {exc.code}: {detail}", "action": action}
+
+        access = payload.get("access_token") or ""
+        if not access:
+            return {"ok": False, "error": "refresh response had no access_token", "action": relogin}
+
+        tokens["access_token"] = access
+        # The refresh token rotates: drop the new one into auth.json before
+        # anything else, or the Codex CLI is left holding a dead value.
+        if payload.get("refresh_token"):
+            tokens["refresh_token"] = payload["refresh_token"]
+        if payload.get("id_token"):
+            tokens["id_token"] = payload["id_token"]
+        auth["tokens"] = tokens
+        auth["last_refresh"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        write_json_atomic(auth_path, auth)
+        log(f"{home}: auth.json updated, token valid for {(token_expiry(access) - int(time.time())) // 60} min")
+        return {"ok": True, "access": access, "account": account_id, "refreshed": True}
+    finally:
+        fcntl.flock(lock_fh, fcntl.LOCK_UN)
+        lock_fh.close()
 
 
 def record(status: dict) -> None:
@@ -192,109 +252,59 @@ def main() -> int:
     args = parser.parse_args()
 
     started = time.time()
-    lock_fh = open(AUTH_LOCK, "a+")
-    fcntl.flock(lock_fh, fcntl.LOCK_EX)
+    meta = read_json(META_PATH)
+    slots: dict[str, dict] = {}
+    seen_users: dict[str, str] = {}
+    warnings: list[str] = []
 
-    try:
-        auth = read_json(AUTH_PATH)
-        tokens = auth.get("tokens") or {}
-        access = tokens.get("access_token", "")
-        refresh = tokens.get("refresh_token", "")
-        account_id = tokens.get("account_id", "")
+    for home, members in slot_homes(meta).items():
+        if len(members) > 1:
+            warnings.append(f"slots {', '.join(members)} share {home}: one seat, one quota")
+        result = refresh_home(home, args.force)
+        if not result["ok"]:
+            # Leave the slot's old token alone: copying another seat's token in
+            # would make two slots one seat without anyone noticing.
+            log(f"{home}: {result['error']}; run: {result['action']}")
+            for slot in members:
+                slots[slot] = {"ok": False, "home": home, "error": result["error"], "action_required": result["action"]}
+            continue
+        user = jwt_claims(result["access"]).get("https://api.openai.com/auth", {}).get("chatgpt_user_id", "")
+        if user and user in seen_users and seen_users[user] != home:
+            warnings.append(f"{home} and {seen_users[user]} are signed in as the same user: one seat, one quota")
+        seen_users.setdefault(user, home)
+        for slot in members:
+            written = write_slot(meta, slot, result["access"], result["account"])
+            slots[slot] = {
+                "ok": written,
+                "home": home,
+                "refreshed": result["refreshed"],
+                "expires": datetime.fromtimestamp(token_expiry(result["access"]), timezone.utc).isoformat(),
+            }
+    write_json_atomic(META_PATH, meta, mode=0o644)
+    for warning in warnings:
+        log(f"warning: {warning}")
 
-        if not refresh:
-            log("no refresh token in auth.json; run: codex login --device-auth")
-            record(
-                {
-                    "last_run": datetime.now(timezone.utc).isoformat(),
-                    "ok": False,
-                    "error": "no refresh token in auth.json",
-                    "action_required": "codex login --device-auth",
-                }
-            )
-            return 2
+    if args.verify:
+        for slot, info in slots.items():
+            if not info["ok"]:
+                continue
+            with open(meta[slot]["token"], encoding="utf-8") as fh:
+                info["verify"] = verify(fh.read().strip(), meta[slot]["account"])
+            info["ok"] = info["verify"] == "ok"
+            log(f"slot {slot}: {info['verify']}")
 
-        exp = token_expiry(access)
-        remaining = exp - int(time.time())
-        if not args.force and remaining > REFRESH_MARGIN:
-            log(f"token valid for {remaining // 60} min, no refresh needed")
-            slots = sync_slots(access, account_id)
-        else:
-            log(f"refreshing (token expires in {remaining // 60} min)")
-            try:
-                payload = refresh_tokens(refresh)
-            except urllib.error.HTTPError as exc:
-                detail = exc.read(400).decode("utf-8", "replace").strip()
-                log(f"refresh failed: http {exc.code} {detail}")
-                action = (
-                    "codex login --device-auth"
-                    if exc.code in (400, 401, 403)
-                    else "retry later"
-                )
-                record(
-                    {
-                        "last_run": datetime.now(timezone.utc).isoformat(),
-                        "ok": False,
-                        "error": f"http {exc.code}: {detail}",
-                        "action_required": action,
-                    }
-                )
-                return 2
-
-            access = payload.get("access_token") or ""
-            if not access:
-                log("refresh response had no access_token")
-                record(
-                    {
-                        "last_run": datetime.now(timezone.utc).isoformat(),
-                        "ok": False,
-                        "error": "refresh response had no access_token",
-                        "action_required": "codex login --device-auth",
-                    }
-                )
-                return 2
-
-            tokens["access_token"] = access
-            # The refresh token rotates: drop the new one into auth.json before
-            # anything else, or the Codex CLI is left holding a dead value.
-            if payload.get("refresh_token"):
-                tokens["refresh_token"] = payload["refresh_token"]
-            if payload.get("id_token"):
-                tokens["id_token"] = payload["id_token"]
-            auth["tokens"] = tokens
-            auth["last_refresh"] = datetime.now(timezone.utc).strftime(
-                "%Y-%m-%dT%H:%M:%S.%fZ"
-            )
-            write_json_atomic(AUTH_PATH, auth)
-            log(f"auth.json updated, token valid for {(token_expiry(access) - int(time.time())) // 60} min")
-            slots = sync_slots(access, account_id)
-
-        status = {
-            "last_run": datetime.now(timezone.utc).isoformat(),
-            "ok": True,
-            "refreshed": bool(args.force or remaining <= REFRESH_MARGIN),
-            "expires": datetime.fromtimestamp(token_expiry(access), timezone.utc).isoformat(),
-            "account": account_id,
-            "slots": slots,
-            "duration_ms": int((time.time() - started) * 1000),
-        }
-        log(f"slots updated: {', '.join(slots) or 'none'}")
-
-        if args.verify:
-            results = {}
-            for slot in slots:
-                path = os.path.join(CODEX_DIR, f"{slot}.token")
-                with open(path, encoding="utf-8") as fh:
-                    results[slot] = verify(fh.read().strip(), account_id)
-                log(f"slot {slot}: {results[slot]}")
-            status["verify"] = results
-            status["ok"] = all(v == "ok" for v in results.values())
-
-        record(status)
-        return 0 if status["ok"] else 1
-    finally:
-        fcntl.flock(lock_fh, fcntl.LOCK_UN)
-        lock_fh.close()
+    status = {
+        "last_run": datetime.now(timezone.utc).isoformat(),
+        "ok": all(info["ok"] for info in slots.values()),
+        "slots": slots,
+        "warnings": warnings,
+        "duration_ms": int((time.time() - started) * 1000),
+    }
+    log("slots ok: " + (", ".join(s for s, i in slots.items() if i["ok"]) or "none"))
+    record(status)
+    if any(not info["ok"] for info in slots.values()):
+        return 2 if not any(info["ok"] for info in slots.values()) else 1
+    return 0
 
 
 if __name__ == "__main__":
