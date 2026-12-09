@@ -59,10 +59,19 @@ def log(msg: str) -> None:
     print(f"{stamp} {msg}", flush=True)
 
 
+def _b64json(part: str):
+    return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+
+
 def jwt_claims(token: str) -> dict:
-    payload = token.split(".")[1]
-    payload += "=" * (-len(payload) % 4)
-    return json.loads(base64.urlsafe_b64decode(payload))
+    """Claims of a header.payload.signature JWT; ValueError for anything else."""
+    parts = token.split(".")
+    if len(parts) != 3 or not all(parts):
+        raise ValueError("not a three-part JWT")
+    header, claims = _b64json(parts[0]), _b64json(parts[1])
+    if not isinstance(header, dict) or not isinstance(claims, dict):
+        raise ValueError("JWT header or claims are not objects")
+    return claims
 
 
 def read_json(path: str) -> dict:
@@ -108,11 +117,17 @@ def user_id(token: str) -> str:
 
 
 def token_expiry(access_token: str) -> int:
-    """The JWT's exp, or 0 when the token is not a JWT with a numeric exp."""
+    """The JWT's exp, or 0 when the token is not a JWT with a plausible exp."""
     try:
-        return int(jwt_claims(access_token)["exp"])
+        exp = jwt_claims(access_token)["exp"]
     except Exception:
         return 0
+    # Within a year of now: anything later is garbage and breaks datetime.
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+        return 0
+    if not 0 < exp < time.time() + 366 * 86400:
+        return 0
+    return int(exp)
 
 
 def refresh_tokens(refresh_token: str) -> dict:
@@ -188,12 +203,14 @@ def slot_homes(meta: dict) -> dict[str, list[str]]:
 
 def slot_path(meta: dict, slot: str) -> str | None:
     """The slot's token file, or None when it is outside CODEX_DIR or a symlink."""
-    path = meta[slot].get("token") or os.path.join(CODEX_DIR, f"{slot}.token")
-    # realpath of the parent: a symlinked directory cannot lead the write out.
+    raw = meta[slot].get("token") or os.path.join(CODEX_DIR, f"{slot}.token")
+    # Resolve the parent (symlinks and .. alike) and do all I/O on the resolved
+    # path, so the checked directory is the written one.
     root = os.path.realpath(CODEX_DIR)
-    parent = os.path.realpath(os.path.dirname(os.path.abspath(path)))
+    parent = os.path.realpath(os.path.dirname(os.path.expanduser(raw)) or ".")
+    path = os.path.join(parent, os.path.basename(raw))
     if parent != root and not parent.startswith(root + os.sep):
-        log(f"slot {slot}: token path {path} is outside {CODEX_DIR}, skipped")
+        log(f"slot {slot}: token path {raw} is outside {CODEX_DIR}, skipped")
         return None
     if os.path.islink(path):
         log(f"slot {slot}: token path {path} is a symlink, skipped")
@@ -249,15 +266,17 @@ def refresh_home(home: str, force: bool) -> dict:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "action": "retry later"}
 
         access = payload.get("access_token") or ""
-        if not access:
-            return {"ok": False, "error": "refresh response had no access_token", "action": relogin}
         # A usable token is a JWT whose exp lies in the future; anything else
-        # (garbled body, missing exp, already expired) must not reach a slot.
-        malformed = token_expiry(access) <= int(time.time())
-
-        tokens["access_token"] = access
-        # The refresh token rotates: drop the new one into auth.json before
-        # anything else, or the Codex CLI is left holding a dead value.
+        # (missing, garbled, no exp, expired) must not reach a slot or auth.json.
+        problem = None
+        if not access:
+            problem = "refresh response had no access_token"
+        elif token_expiry(access) <= int(time.time()):
+            problem = "refresh response had a malformed access_token"
+        else:
+            tokens["access_token"] = access
+        # The refresh token rotates: drop the new one into auth.json even when
+        # the access token is bad, or the old value is dead and the seat with it.
         if payload.get("refresh_token"):
             tokens["refresh_token"] = payload["refresh_token"]
         if payload.get("id_token"):
@@ -265,10 +284,8 @@ def refresh_home(home: str, force: bool) -> dict:
         auth["tokens"] = tokens
         auth["last_refresh"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         write_json_atomic(auth_path, auth)
-        if malformed:
-            # The rotated refresh token is saved above (the old one is dead
-            # now), but this access token must not reach any slot.
-            return {"ok": False, "error": "refresh response had a malformed access_token", "action": "retry later"}
+        if problem:
+            return {"ok": False, "error": problem, "action": "retry later"}
         log(f"{home}: auth.json updated, token valid for {(token_expiry(access) - int(time.time())) // 60} min")
         return {"ok": True, "access": access, "account": account_id, "refreshed": True}
     finally:

@@ -74,4 +74,41 @@ with tempfile.TemporaryDirectory() as home:
     os.unlink(os.path.join(codex_dir, "meta.json"))
     run = subprocess.run([sys.executable, "-I", os.path.join(HERE, "refresh.py")], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
-    print("ok")
+
+# Token shape: only a three-part JWT with a plausible exp counts.
+sys.path.insert(0, HERE)
+import refresh  # noqa: E402
+
+enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+good = enc({"alg": "none"}) + "." + enc({"exp": int(time.time()) + 3600}) + ".x"
+assert refresh.token_expiry(good) > time.time()
+for bad in [
+    "garbage",
+    "a." + enc({"exp": int(time.time()) + 3600}) + ".x",                     # header is not JSON
+    enc({"alg": "none"}) + "." + enc({"exp": int(time.time()) + 3600}),       # two parts
+    enc({"alg": "none"}) + "." + enc([1]) + ".x",                             # claims not an object
+    enc({"alg": "none"}) + "." + enc({"exp": True}) + ".x",                   # bool exp
+    enc({"alg": "none"}) + "." + enc({"exp": 10**15}) + ".x",                 # absurd future
+]:
+    assert refresh.token_expiry(bad) == 0, bad
+
+# A ".." path whose resolved parent is outside CODEX_DIR is refused.
+with tempfile.TemporaryDirectory() as root:
+    refresh.CODEX_DIR = os.path.join(root, "codex")
+    os.makedirs(os.path.join(refresh.CODEX_DIR, "sub"))
+    escape = os.path.join(refresh.CODEX_DIR, "sub", "..", "..", "1.token")
+    assert refresh.slot_path({"1": {"token": escape}}, "1") is None
+    inside = os.path.join(refresh.CODEX_DIR, "sub", "..", "1.token")
+    assert refresh.slot_path({"1": {"token": inside}}, "1") == os.path.join(os.path.realpath(refresh.CODEX_DIR), "1.token")
+
+# A bad access token in the refresh response: the rotated refresh token is
+# still saved, the old access token stays, and the home reports failure.
+with tempfile.TemporaryDirectory() as home:
+    expired = enc({"alg": "none"}) + "." + enc({"exp": int(time.time()) - 60}) + ".x"
+    json.dump({"tokens": {"access_token": expired, "refresh_token": "old"}}, open(os.path.join(home, "auth.json"), "w"))
+    for response in ({"refresh_token": "new"}, {"refresh_token": "new", "access_token": "garbage"}):
+        refresh.refresh_tokens = lambda _r, response=response: response
+        result = refresh.refresh_home(home, force=True)
+        saved = json.load(open(os.path.join(home, "auth.json")))["tokens"]
+        assert not result["ok"] and saved["refresh_token"] == "new" and saved["access_token"] == expired, (result, saved)
+print("ok")
