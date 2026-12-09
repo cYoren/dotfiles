@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory() as home:
     }
     json.dump(meta, open(os.path.join(codex_dir, "meta.json"), "w"))
     open(os.path.join(codex_dir, "2.token"), "w").write("OLD")
+    os.chmod(os.path.join(codex_dir, "2.token"), 0o644)
 
     env = dict(os.environ, HOME=home)
     run = subprocess.run([sys.executable, "-I", os.path.join(HERE, "refresh.py")], env=env, capture_output=True, text=True)
@@ -45,4 +46,21 @@ with tempfile.TemporaryDirectory() as home:
     assert read(4) == tokens[".codex"]
     assert not status["slots"]["2"]["ok"]
     assert any("same user" in w for w in status["warnings"]), status["warnings"]
+    for slot in (1, 2, 3, 4):
+        mode = os.stat(os.path.join(codex_dir, f"{slot}.token")).st_mode & 0o777
+        assert mode == 0o600, f"slot {slot} token is {oct(mode)}"
+
+    # A token path that is a symlink is never written through.
+    target = os.path.join(home, "elsewhere")
+    open(target, "w").write("KEEP")
+    os.unlink(os.path.join(codex_dir, "1.token"))
+    os.symlink(target, os.path.join(codex_dir, "1.token"))
+    subprocess.run([sys.executable, "-I", os.path.join(HERE, "refresh.py")], env=env, capture_output=True, text=True)
+    assert open(target).read() == "KEEP"
+    assert not json.load(open(os.path.join(codex_dir, "refresh-status.json")))["slots"]["1"]["ok"]
+
+    # No meta.json: a fresh restore exits quietly.
+    os.unlink(os.path.join(codex_dir, "meta.json"))
+    run = subprocess.run([sys.executable, "-I", os.path.join(HERE, "refresh.py")], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
     print("ok")

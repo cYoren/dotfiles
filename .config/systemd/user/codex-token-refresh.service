@@ -3,11 +3,12 @@ Description=Refresh ChatGPT access tokens for the opencode codex-* providers
 Documentation=file:%h/.config/opencode/codex/refresh.py
 Wants=network-online.target
 After=network-online.target
+ConditionPathExists=%h/.config/opencode/codex/meta.json
 
 [Service]
 Type=oneshot
 ExecStart=%h/.config/opencode/codex/refresh.py
 TimeoutStartSec=600
-# Never surface a loud failure: refresh-status.json records what happened and
-# the next run retries. A dead refresh token needs a human login either way.
-SuccessExitStatus=0 1 2
+# Exit 1 (some seats failed) and 2 (all failed) mark the unit failed, so
+# `systemctl --user --failed` shows a seat that needs a login. The timer keeps
+# firing and refresh-status.json names the seat and the fix.

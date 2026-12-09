@@ -70,33 +70,41 @@ def read_json(path: str) -> dict:
         return json.load(fh)
 
 
-def write_json_atomic(path: str, data: dict, mode: int = 0o600) -> None:
+def write_atomic(path: str, text: str, mode: int) -> None:
+    """Replace path with text, durably: a crash leaves the old or the new file."""
     directory = os.path.dirname(path)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
-            fh.write("\n")
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+    dir_fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def write_json_atomic(path: str, data: dict, mode: int = 0o600) -> None:
+    write_atomic(path, json.dumps(data, indent=2) + "\n", mode)
 
 
 def write_secret(path: str, value: str) -> None:
-    directory = os.path.dirname(path)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".token")
+    write_atomic(path, value, 0o600)
+
+
+def user_id(token: str) -> str:
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(value)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+        return jwt_claims(token).get("https://api.openai.com/auth", {}).get("chatgpt_user_id", "")
+    except Exception:
+        return ""
 
 
 def token_expiry(access_token: str) -> int:
@@ -164,6 +172,8 @@ def verify(access_token: str, account_id: str) -> str:
     except urllib.error.HTTPError as exc:
         detail = exc.read(300).decode("utf-8", "replace").strip()
         return f"http {exc.code}: {detail}"
+    except Exception as exc:  # timeout, DNS, reset: this slot fails, not the run
+        return f"{type(exc).__name__}: {exc}"
 
 
 def slot_homes(meta: dict) -> dict[str, list[str]]:
@@ -175,15 +185,26 @@ def slot_homes(meta: dict) -> dict[str, list[str]]:
     return homes
 
 
-def write_slot(meta: dict, slot: str, access_token: str, account_id: str) -> bool:
-    entry = meta[slot]
-    path = entry.get("token") or os.path.join(CODEX_DIR, f"{slot}.token")
+def slot_path(meta: dict, slot: str) -> str | None:
+    """The slot's token file, or None when it is outside CODEX_DIR or a symlink."""
+    path = meta[slot].get("token") or os.path.join(CODEX_DIR, f"{slot}.token")
     if not os.path.abspath(path).startswith(CODEX_DIR + os.sep):
         log(f"slot {slot}: token path {path} is outside {CODEX_DIR}, skipped")
+        return None
+    if os.path.islink(path):
+        log(f"slot {slot}: token path {path} is a symlink, skipped")
+        return None
+    return path
+
+
+def write_slot(meta: dict, slot: str, access_token: str, account_id: str) -> bool:
+    entry = meta[slot]
+    path = slot_path(meta, slot)
+    if path is None:
         return False
     write_secret(path, access_token)
     entry["account"] = account_id
-    entry["user"] = jwt_claims(access_token).get("https://api.openai.com/auth", {}).get("chatgpt_user_id", "")
+    entry["user"] = user_id(access_token)
     entry["exp"] = token_expiry(access_token)
     entry["token"] = path
     return True
@@ -226,6 +247,11 @@ def refresh_home(home: str, force: bool) -> dict:
         access = payload.get("access_token") or ""
         if not access:
             return {"ok": False, "error": "refresh response had no access_token", "action": relogin}
+        try:
+            jwt_claims(access)
+            malformed = False
+        except Exception:
+            malformed = True
 
         tokens["access_token"] = access
         # The refresh token rotates: drop the new one into auth.json before
@@ -237,6 +263,10 @@ def refresh_home(home: str, force: bool) -> dict:
         auth["tokens"] = tokens
         auth["last_refresh"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         write_json_atomic(auth_path, auth)
+        if malformed:
+            # The rotated refresh token is saved above (the old one is dead
+            # now), but this access token must not reach any slot.
+            return {"ok": False, "error": "refresh response had a malformed access_token", "action": "retry later"}
         log(f"{home}: auth.json updated, token valid for {(token_expiry(access) - int(time.time())) // 60} min")
         return {"ok": True, "access": access, "account": account_id, "refreshed": True}
     finally:
@@ -258,6 +288,13 @@ def main() -> int:
     args = parser.parse_args()
 
     started = time.time()
+    if not os.path.exists(META_PATH):
+        log(f"no {META_PATH}: nothing to refresh (see README, The Codex tokens)")
+        return 0
+    # ponytail: one lock for the whole run, so two runs never interleave the
+    # home refresh, the slot writes and the meta.json write.
+    run_lock = open(os.path.join(CODEX_DIR, "refresh.lock"), "a+")
+    fcntl.flock(run_lock, fcntl.LOCK_EX)
     meta = read_json(META_PATH)
     slots: dict[str, dict] = {}
     seen_users: dict[str, str] = {}
@@ -272,12 +309,16 @@ def main() -> int:
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "action": "inspect auth.json"}
         if not result["ok"]:
             # Leave the slot's old token alone: copying another seat's token in
-            # would make two slots one seat without anyone noticing.
+            # would make two slots one seat without anyone noticing. Still keep
+            # the old file private.
             log(f"{home}: {result['error']}; run: {result['action']}")
             for slot in members:
+                path = slot_path(meta, slot)
+                if path and os.path.exists(path):
+                    os.chmod(path, 0o600)
                 slots[slot] = {"ok": False, "home": home, "error": result["error"], "action_required": result["action"]}
             continue
-        user = jwt_claims(result["access"]).get("https://api.openai.com/auth", {}).get("chatgpt_user_id", "")
+        user = user_id(result["access"])
         if user and user in seen_users and seen_users[user] != home:
             warnings.append(f"{home} and {seen_users[user]} are signed in as the same user: one seat, one quota")
         seen_users.setdefault(user, home)

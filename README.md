@@ -81,6 +81,10 @@ seat in can. `meta.json` maps each slot to its home (`"home"`, default `~/.codex
 {"1": {"home": "~/.config/opencode/codex/homes/1"}, "4": {"home": "~/.codex"}}
 ```
 
+Neither `opencode.json` nor `meta.json` is in this repo: they name the seats' workspace and are
+written on the machine. Create `meta.json` as above before relying on the timer; until it exists
+the service is skipped (`ConditionPathExists`), so a fresh restore stays quiet instead of failing.
+
 `refresh.py` refreshes each home through Codex's own OAuth client, `app_EMoamEEZ73f0CkXaXp7hrann`
 at `https://auth.openai.com/oauth/token`, writes the rotated refresh token back to that home's
 `auth.json` (so the Codex CLI keeps its login), and gives the access token only to the slots that
