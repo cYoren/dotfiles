@@ -123,7 +123,7 @@ def refresh_tokens(refresh_token: str) -> dict:
             "Accept": "application/json",
         },
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with urllib.request.urlopen(req, timeout=30) as resp:
         return json.load(resp)
 
 
@@ -170,7 +170,7 @@ def slot_homes(meta: dict) -> dict[str, list[str]]:
     """Group slots by the Codex home that signs them in."""
     homes: dict[str, list[str]] = {}
     for slot, entry in sorted(meta.items()):
-        home = os.path.expanduser(entry.get("home") or DEFAULT_HOME)
+        home = os.path.realpath(os.path.expanduser(entry.get("home") or DEFAULT_HOME))
         homes.setdefault(home, []).append(slot)
     return homes
 
@@ -266,7 +266,10 @@ def main() -> int:
     for home, members in slot_homes(meta).items():
         if len(members) > 1:
             warnings.append(f"slots {', '.join(members)} share {home}: one seat, one quota")
-        result = refresh_home(home, args.force)
+        try:
+            result = refresh_home(home, args.force)
+        except Exception as exc:  # one broken home must not stop the others
+            result = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "action": "inspect auth.json"}
         if not result["ok"]:
             # Leave the slot's old token alone: copying another seat's token in
             # would make two slots one seat without anyone noticing.
@@ -279,7 +282,11 @@ def main() -> int:
             warnings.append(f"{home} and {seen_users[user]} are signed in as the same user: one seat, one quota")
         seen_users.setdefault(user, home)
         for slot in members:
-            written = write_slot(meta, slot, result["access"], result["account"])
+            try:
+                written = write_slot(meta, slot, result["access"], result["account"])
+            except Exception as exc:
+                log(f"slot {slot}: {type(exc).__name__}: {exc}")
+                written = False
             slots[slot] = {
                 "ok": written,
                 "home": home,

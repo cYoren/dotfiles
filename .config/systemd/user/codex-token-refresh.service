@@ -1,12 +1,13 @@
 [Unit]
 Description=Refresh ChatGPT access tokens for the opencode codex-* providers
 Documentation=file:%h/.config/opencode/codex/refresh.py
+Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
 ExecStart=%h/.config/opencode/codex/refresh.py
-TimeoutStartSec=180
+TimeoutStartSec=600
 # Never surface a loud failure: refresh-status.json records what happened and
 # the next run retries. A dead refresh token needs a human login either way.
 SuccessExitStatus=0 1 2
