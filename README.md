@@ -55,6 +55,7 @@ the same JSON specs without the app.
 | `.config/omarchy/` | bar layout (`shell.json`: glassy, sysstats, weather and an `elsewhen` world clock), `bar/scripts/sysstats`, branding, hooks, and the two bar widgets I wrote |
 | `.config/asciipaper/`, `.local/share/asciipaper/user-wallpapers/` | wallpaper tuning, choice and the Drift spec |
 | `.config/systemd/user/asciipaper.service` | starts the wallpaper with the graphical session |
+| `.config/opencode/codex/refresh.py`, `.config/systemd/user/codex-token-refresh.{service,timer}` | keeps the ChatGPT tokens behind the `codex-*` opencode providers alive, see below |
 | `.config/{kitty,alacritty,ghostty,foot}/` | terminals |
 | `.config/{nvim,tmux,btop,starship.toml,git/config}` | LazyVim, tmux, btop, prompt, git identity and credential helper |
 | `.local/bin/dev`, `.local/bin/dev-sync` | project launcher (`fzf` over every repo, runs it by type) and a fast-forward-only sync of every checkout |
@@ -63,6 +64,36 @@ the same JSON specs without the app.
 | `manifests/` | native packages, foreign packages, wallpaper runtime dependencies |
 | `scripts/` | `restore.sh`, `capture-manifests.sh` |
 | `archive/` | the previous Debian, Plasma and Nix setup |
+
+## The Codex tokens
+
+The `codex-1` … `codex-5` providers in `.config/opencode/opencode.json` each authenticate with a
+static ChatGPT access token, read from `~/.config/opencode/codex/<n>.token` through opencode's
+`{file:…}` key. A static token cannot renew itself: once the backend invalidates it, every model
+behind those providers fails until someone signs in again by hand, and the file still looks valid
+because its JWT expiry is in the future.
+
+`refresh.py` refreshes through Codex's own OAuth client, `app_EMoamEEZ73f0CkXaXp7hrann` at
+`https://auth.openai.com/oauth/token`, and does three things. It writes the rotated refresh token
+back to `~/.codex/auth.json`, so the Codex CLI keeps its login. It rewrites every slot whose
+account ID matches the account in `auth.json`. It records the outcome, including the exact error,
+in `refresh-status.json`.
+
+`codex-token-refresh.timer` runs it every six hours and three minutes after boot; it refreshes only
+when the token has an hour or less left, so most runs cost nothing.
+
+```sh
+~/.config/opencode/codex/refresh.py --force --verify   # refresh now, prove every slot still answers
+cat ~/.config/opencode/codex/refresh-status.json
+```
+
+The tokens themselves are not in this repository. When `refresh-status.json` reports HTTP 400 or 401
+the refresh token is dead and only a real login fixes it:
+
+```sh
+codex login --device-auth   # follow the printed link and code
+~/.config/opencode/codex/refresh.py   # copy the new token into the slots
+```
 
 ## Mine and not mine
 

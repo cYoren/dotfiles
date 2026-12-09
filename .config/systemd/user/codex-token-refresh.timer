@@ -1,0 +1,12 @@
+[Unit]
+Description=Periodically refresh the opencode codex-* access tokens
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=6h
+AccuracySec=5min
+Persistent=true
+Unit=codex-token-refresh.service
+
+[Install]
+WantedBy=timers.target
