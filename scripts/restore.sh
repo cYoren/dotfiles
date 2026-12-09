@@ -31,6 +31,7 @@ else
   echo "Previous versions of replaced files, if any, are in: $BACKUP_DIR"
 
   systemctl --user daemon-reload
+  systemctl --user enable --now codex-token-refresh.timer
   if [[ -x "$HOME/.local/bin/asciipaper" ]]; then
     systemctl --user enable asciipaper.service
     if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then

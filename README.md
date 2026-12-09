@@ -55,6 +55,7 @@ the same JSON specs without the app.
 | `.config/omarchy/` | bar layout (`shell.json`: glassy, sysstats, weather and an `elsewhen` world clock), `bar/scripts/sysstats`, branding, hooks, and the two bar widgets I wrote |
 | `.config/asciipaper/`, `.local/share/asciipaper/user-wallpapers/` | wallpaper tuning, choice and the Drift spec |
 | `.config/systemd/user/asciipaper.service` | starts the wallpaper with the graphical session |
+| `.config/opencode/codex/refresh.py`, `.config/systemd/user/codex-token-refresh.{service,timer}` | keeps the ChatGPT tokens behind the `codex-*` opencode providers alive, see below |
 | `.config/{kitty,alacritty,ghostty,foot}/` | terminals |
 | `.config/{nvim,tmux,btop,starship.toml,git/config}` | LazyVim, tmux, btop, prompt, git identity and credential helper |
 | `.local/bin/dev`, `.local/bin/dev-sync` | project launcher (`fzf` over every repo, runs it by type) and a fast-forward-only sync of every checkout |
@@ -63,6 +64,59 @@ the same JSON specs without the app.
 | `manifests/` | native packages, foreign packages, wallpaper runtime dependencies |
 | `scripts/` | `restore.sh`, `capture-manifests.sh` |
 | `archive/` | the previous Debian, Plasma and Nix setup |
+
+## The Codex tokens
+
+The `codex-1` … `codex-5` providers in `.config/opencode/opencode.json` each authenticate with a
+static ChatGPT access token, read from `~/.config/opencode/codex/<n>.token` through opencode's
+`{file:…}` key. A static token cannot renew itself: once the backend invalidates it, every model
+behind those providers fails until someone signs in again by hand, and the file still looks valid
+because its JWT expiry is in the future.
+
+Every slot is its own seat in the same ChatGPT Team workspace, so all five share one
+workspace account ID. That ID cannot tell the seats apart; only the Codex home that signed each
+seat in can. `meta.json` maps each slot to its home (`"home"`, default `~/.codex`):
+
+```json
+{"1": {"home": "~/.config/opencode/codex/homes/1"}, "4": {"home": "~/.codex"}}
+```
+
+Neither `opencode.json` nor `meta.json` is in this repo: they name the seats' workspace and are
+written on the machine. Create `meta.json` as above before relying on the timer; until it exists
+the service is skipped (`ConditionPathExists`), so a fresh restore stays quiet instead of failing.
+
+`refresh.py` refreshes each home through Codex's own OAuth client, `app_EMoamEEZ73f0CkXaXp7hrann`
+at `https://auth.openai.com/oauth/token`, writes the rotated refresh token back to that home's
+`auth.json` (so the Codex CLI keeps its login), and gives the access token only to the slots that
+name that home. A slot whose home is not signed in keeps its old token and is reported, never
+filled with another seat's token. Two slots on one home, or two homes signed in as the same user,
+are reported as one seat with one quota. Everything lands in `refresh-status.json`.
+
+`codex-token-refresh.timer` runs it every six hours and three minutes after boot; it refreshes a
+token once it has eight hours or less left, so no token can lapse between two runs and most runs cost
+nothing. `scripts/restore.sh` enables the timer; on a machine set up by hand:
+
+```sh
+systemctl --user enable --now codex-token-refresh.timer
+~/.config/opencode/codex/refresh.py --force --verify   # refresh now, prove every slot still answers
+cat ~/.config/opencode/codex/refresh-status.json
+python3 ~/.config/opencode/codex/test_refresh.py       # offline check, no network
+```
+
+The tokens themselves are not in this repository. Sign each seat in once, in its own home, then
+let the script copy the tokens into the slots. Open the printed link in a private window and sign in
+as that slot's seat:
+
+```sh
+CODEX_HOME=~/.config/opencode/codex/homes/1 codex login --device-auth   # repeat for 2, 3, 5; 4 is ~/.codex
+~/.config/opencode/codex/refresh.py --verify
+```
+
+`omarchy-agent-account-add codex` cannot add these seats: it tells accounts apart by the workspace
+account ID, so it rejects every other seat of the same Team as the main account.
+
+When `refresh-status.json` reports HTTP 400 or 401 for a slot, its refresh token is dead; the
+status names the `CODEX_HOME=… codex login --device-auth` command that fixes it.
 
 ## Mine and not mine
 
