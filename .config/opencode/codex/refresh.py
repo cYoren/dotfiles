@@ -108,6 +108,7 @@ def user_id(token: str) -> str:
 
 
 def token_expiry(access_token: str) -> int:
+    """The JWT's exp, or 0 when the token is not a JWT with a numeric exp."""
     try:
         return int(jwt_claims(access_token)["exp"])
     except Exception:
@@ -188,7 +189,10 @@ def slot_homes(meta: dict) -> dict[str, list[str]]:
 def slot_path(meta: dict, slot: str) -> str | None:
     """The slot's token file, or None when it is outside CODEX_DIR or a symlink."""
     path = meta[slot].get("token") or os.path.join(CODEX_DIR, f"{slot}.token")
-    if not os.path.abspath(path).startswith(CODEX_DIR + os.sep):
+    # realpath of the parent: a symlinked directory cannot lead the write out.
+    root = os.path.realpath(CODEX_DIR)
+    parent = os.path.realpath(os.path.dirname(os.path.abspath(path)))
+    if parent != root and not parent.startswith(root + os.sep):
         log(f"slot {slot}: token path {path} is outside {CODEX_DIR}, skipped")
         return None
     if os.path.islink(path):
@@ -247,11 +251,9 @@ def refresh_home(home: str, force: bool) -> dict:
         access = payload.get("access_token") or ""
         if not access:
             return {"ok": False, "error": "refresh response had no access_token", "action": relogin}
-        try:
-            jwt_claims(access)
-            malformed = False
-        except Exception:
-            malformed = True
+        # A usable token is a JWT whose exp lies in the future; anything else
+        # (garbled body, missing exp, already expired) must not reach a slot.
+        malformed = token_expiry(access) <= int(time.time())
 
         tokens["access_token"] = access
         # The refresh token rotates: drop the new one into auth.json before
@@ -314,8 +316,15 @@ def main() -> int:
             log(f"{home}: {result['error']}; run: {result['action']}")
             for slot in members:
                 path = slot_path(meta, slot)
-                if path and os.path.exists(path):
-                    os.chmod(path, 0o600)
+                if path:
+                    try:  # O_NOFOLLOW + fchmod: no symlink race, no crash on a missing file
+                        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+                        try:
+                            os.fchmod(fd, 0o600)
+                        finally:
+                            os.close(fd)
+                    except OSError:
+                        pass
                 slots[slot] = {"ok": False, "home": home, "error": result["error"], "action_required": result["action"]}
             continue
         user = user_id(result["access"])

@@ -59,6 +59,17 @@ with tempfile.TemporaryDirectory() as home:
     assert open(target).read() == "KEEP"
     assert not json.load(open(os.path.join(codex_dir, "refresh-status.json")))["slots"]["1"]["ok"]
 
+    # A symlinked directory inside CODEX_DIR cannot lead a write outside it.
+    outside = os.path.join(home, "outside")
+    os.makedirs(outside)
+    os.symlink(outside, os.path.join(codex_dir, "linkdir"))
+    meta = json.load(open(os.path.join(codex_dir, "meta.json")))
+    meta["3"]["token"] = os.path.join(codex_dir, "linkdir", "3.token")
+    json.dump(meta, open(os.path.join(codex_dir, "meta.json"), "w"))
+    subprocess.run([sys.executable, "-I", os.path.join(HERE, "refresh.py")], env=env, capture_output=True, text=True)
+    assert os.listdir(outside) == [], os.listdir(outside)
+    assert not json.load(open(os.path.join(codex_dir, "refresh-status.json")))["slots"]["3"]["ok"]
+
     # No meta.json: a fresh restore exits quietly.
     os.unlink(os.path.join(codex_dir, "meta.json"))
     run = subprocess.run([sys.executable, "-I", os.path.join(HERE, "refresh.py")], env=env, capture_output=True, text=True)
