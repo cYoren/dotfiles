@@ -15,8 +15,8 @@ belongs to: only the slot's own home does. Each home is refreshed through the
 Codex OAuth client, its rotated refresh token is written back to that home's
 auth.json (so the Codex CLI keeps working), and only the slots that name that
 home get its access token. Sign a seat in with
-`omarchy-agent-account-add codex <label>` and point its slot's "home" at the
-account directory. Run it from the systemd timer codex-token-refresh.timer, or
+`CODEX_HOME=<home> codex login --device-auth` and point its slot's "home" at
+that directory. Run it from the systemd timer codex-token-refresh.timer, or
 by hand:
 
     refresh.py            refresh if the token expires within an hour
@@ -191,7 +191,7 @@ def refresh_home(home: str, force: bool) -> dict:
     """Refresh one Codex home. Returns {ok, access, account, refreshed, error, action}."""
     auth_path = os.path.join(home, "auth.json")
     if not os.path.exists(auth_path):
-        return {"ok": False, "error": f"no {auth_path}", "action": "omarchy-agent-account-add codex <label>"}
+        return {"ok": False, "error": f"no {auth_path}", "action": f"CODEX_HOME={home} codex login --device-auth"}
     lock_fh = open(os.path.join(home, "auth.json.lock"), "a+")
     fcntl.flock(lock_fh, fcntl.LOCK_EX)
     try:

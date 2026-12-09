@@ -78,7 +78,7 @@ workspace account ID. That ID cannot tell the seats apart; only the Codex home t
 seat in can. `meta.json` maps each slot to its home (`"home"`, default `~/.codex`):
 
 ```json
-{"1": {"home": "~/.local/state/omarchy/agents/accounts/codex/1-codex"}, "4": {"home": "~/.codex"}}
+{"1": {"home": "~/.config/opencode/codex/homes/1"}, "4": {"home": "~/.codex"}}
 ```
 
 `refresh.py` refreshes each home through Codex's own OAuth client, `app_EMoamEEZ73f0CkXaXp7hrann`
@@ -98,12 +98,16 @@ python3 ~/.config/opencode/codex/test_refresh.py       # offline check, no netwo
 ```
 
 The tokens themselves are not in this repository. Sign each seat in once, in its own home, then
-let the script copy the tokens into the slots:
+let the script copy the tokens into the slots. Open the printed link in a private window and sign in
+as that slot's seat:
 
 ```sh
-omarchy-agent-account-add codex 1-codex   # repeat for 2-codex, 3-codex, 5-codex; 4-codex is ~/.codex
+CODEX_HOME=~/.config/opencode/codex/homes/1 codex login --device-auth   # repeat for 2, 3, 5; 4 is ~/.codex
 ~/.config/opencode/codex/refresh.py --verify
 ```
+
+`omarchy-agent-account-add codex` cannot add these seats: it tells accounts apart by the workspace
+account ID, so it rejects every other seat of the same Team as the main account.
 
 When `refresh-status.json` reports HTTP 400 or 401 for a slot, its refresh token is dead; the
 status names the `CODEX_HOME=… codex login --device-auth` command that fixes it.
