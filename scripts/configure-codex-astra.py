@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Add GPT-6.3 Astra to the five existing OpenCode Codex providers."""
+
+import json
+import os
+import shutil
+from pathlib import Path
+
+
+def main():
+    path = Path.home() / ".config/opencode/opencode.json"
+    config = json.loads(path.read_text())
+    for number in range(1, 6):
+        provider = config["provider"][f"{number}-codex"]
+        models = provider["models"]
+        model = dict(models["gpt-6.2-astra"])
+        model["name"] = f"{number}-codex · GPT-6.3 Astra"
+        models["gpt-6.3-astra"] = model
+
+    backup = path.with_name("opencode.json.before-codex-63-astra")
+    if not backup.exists():
+        shutil.copy2(path, backup)
+    temporary = path.with_name("opencode.json.codex-astra.tmp")
+    try:
+        temporary.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+        os.chmod(temporary, path.stat().st_mode & 0o777)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
