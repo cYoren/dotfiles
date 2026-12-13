@@ -2,6 +2,7 @@
 """Apply narrowly scoped edits to installed prompts. Preview changed paths by default."""
 
 import argparse
+import sys
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -13,21 +14,22 @@ def update(name, *edits):
     path = Path.home() / name
     if not path.is_file():
         return
-    original = text = path.read_text()
+    original = text = path.read_text(encoding='utf-8')
     for start, end, replacement in edits:
         if replacement and replacement in text:
             continue
-        if text.count(start) != 1:
+        i = text.find(start)
+        j = text.find(end, i + len(start)) if end and i >= 0 else i + len(start)
+        if text.count(start) != 1 or j < 0:
+            print(f'{name}: skipped, anchor not found once: {start[:40]!r}', file=sys.stderr)
             continue
-        i = text.index(start)
-        j = text.index(end, i + len(start)) if end else i + len(start)
         if end == '<!-- caveman-end -->':
             j += len(end)
         text = text[:i] + replacement + text[j:]
     if text != original:
         print(name)
         if args.apply:
-            path.write_text(text)
+            path.write_text(text, encoding='utf-8')
 
 
 base = '.config/opencode/'
