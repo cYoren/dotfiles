@@ -154,7 +154,8 @@ def refresh_tokens(refresh_token: str) -> dict:
 def verify(access_token: str, account_id: str) -> str:
     payload = json.dumps(
         {
-            "model": "gpt-6.2-sol",
+            "model": "gpt-6.3-astra",
+            "reasoning": {"effort": "medium"},
             "instructions": "Reply with one word.",
             "input": [
                 {

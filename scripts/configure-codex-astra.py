@@ -11,11 +11,20 @@ def main():
     path = Path.home() / ".config/opencode/opencode.json"
     config = json.loads(path.read_text(encoding="utf-8"))
     for number in range(1, 6):
-        provider = config["provider"][f"{number}-codex"]
+        account = f"{number}-codex"
+        provider = config["provider"][account]
         models = provider["models"]
-        model = dict(models["gpt-6.2-astra"])
+        model = models.get("gpt-6.3-astra")
+        if model is None:
+            model = models["gpt-6.2-astra"]
         model["name"] = f"{number}-codex · GPT-6.3 Astra"
+        model.setdefault("options", {})["reasoningEffort"] = "medium"
         models["gpt-6.3-astra"] = model
+        for old in ("gpt-6.2-astra", "gpt-6.2-sol"):
+            models.pop(old, None)
+            for key in ("model", "small_model"):
+                if config.get(key) == f"{account}/{old}":
+                    config[key] = f"{account}/gpt-6.3-astra"
 
     backup = path.with_name("opencode.json.before-codex-63-astra")
     if not backup.exists():
