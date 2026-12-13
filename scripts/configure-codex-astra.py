@@ -9,7 +9,7 @@ from pathlib import Path
 
 def main():
     path = Path.home() / ".config/opencode/opencode.json"
-    config = json.loads(path.read_text())
+    config = json.loads(path.read_text(encoding="utf-8"))
     for number in range(1, 6):
         provider = config["provider"][f"{number}-codex"]
         models = provider["models"]
@@ -22,7 +22,7 @@ def main():
         shutil.copy2(path, backup)
     temporary = path.with_name("opencode.json.codex-astra.tmp")
     try:
-        temporary.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+        temporary.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.chmod(temporary, path.stat().st_mode & 0o777)
         os.replace(temporary, path)
     finally:
