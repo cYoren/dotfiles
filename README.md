@@ -1,10 +1,16 @@
+<!--
+Status: current. Last verified: 2026-12-25 (docs cleanup classification, not a live machine check).
+Owner: this README owns the narrative only. The config files own every value:
+versions, tuning numbers and package names live in .config/, manifests/ and
+scripts/, and are never copied here. Docs index and write rules: AGENTS.md.
+-->
 # dotfiles
 
 ![The desktop: ASCII Paper wallpaper, Omarchy bar, nothing else](screenshots/desktop.png)
 
 ![Four seconds of the Drift wallpaper, recorded from the running setup](screenshots/drift.gif)
 
-Omarchy 4 on Arch Linux, Hyprland 0.56.2 in Lua mode, on a Dell G15 5525. The Radeon 680M drives
+Omarchy on Arch Linux, Hyprland in Lua mode, on a Dell G15 5525. The Radeon 680M drives
 the laptop panel, the RTX 3050 owns the HDMI port. The wallpaper is not a video: it is
 [ASCII Paper](https://cyoren.github.io/asciipaper/), an animated ASCII renderer running as its own
 Wayland background layer.
@@ -17,9 +23,9 @@ background layer, so the compositor treats it as wallpaper and windows never fig
 
 | Piece | Path |
 |---|---|
-| launcher | `~/.local/bin/asciipaper` 1.6.0, native renderer in `~/.local/bin/asciipaper-engine` |
+| launcher | `~/.local/bin/asciipaper`, native renderer in `~/.local/bin/asciipaper-engine` |
 | service | `.config/systemd/user/asciipaper.service`, `ASCIIPAPER_SERVICE=1`, `PartOf=graphical-session.target`, restarts on failure |
-| tuning | `.config/asciipaper/engine.json`: 25 fps, 9 fps when idle, quality 1.5, pointer 1.8, speed 1.35, `"renderer": "native"` |
+| tuning | `.config/asciipaper/engine.json` (that file owns the values, they are not copied here) |
 | selected look | `.config/asciipaper/wallpaper` → `plasma-mine-9` |
 | the look itself | `.local/share/asciipaper/user-wallpapers/plasma-mine-9.json` and `.glsl` |
 
@@ -62,7 +68,7 @@ the same JSON specs without the app.
 | `.bashrc`, `.bash_profile`, `.profile`, `.zshrc`, `.local/bin/env*` | shell startup; paths use `$HOME`, never a hard coded user |
 | `etc/modprobe.d/nvidia.conf` | NVIDIA runtime power management (installed by hand, see below) |
 | `manifests/` | native packages, foreign packages, wallpaper runtime dependencies |
-| `scripts/` | `restore.sh`, `capture-manifests.sh` |
+| `scripts/` | `restore.sh`, `capture-manifests.sh`, `configure-codex-astra.py`, `opencode-defaults.py`, `profile-prompts.py` |
 | `archive/` | the previous Debian, Plasma and Nix setup |
 
 ## The Codex tokens
@@ -133,7 +139,7 @@ omarchy plugin add https://github.com/bobby-nicholas/omaland --enable           
 omarchy plugin add https://github.com/Shavanced/omarchy-notification-center-plugin.git --enable
 ```
 
-The compositor plugins are built from source against Hyprland 0.56.2 and loaded by
+The compositor plugins are built from source against the installed Hyprland and loaded by
 `.config/hypr/autoscroll.lua` and `.config/hypr/plugins-extra.lua`. Rebuild them after every
 Hyprland update, the commands are in the comments of those two files:
 
