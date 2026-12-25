@@ -1,3 +1,12 @@
+<!--
+Status: historical. Last verified: 2026-12-25 (docs cleanup classification).
+This is the previous Debian, Plasma and Nix setup, kept under archive/. It is
+not active on the current machine, the repository is public (the title below
+predates that), and the restore flow below is a record of how that setup was
+restored, not instructions to run. Current setup: ../../README.md.
+Docs index and write rules: ../../AGENTS.md.
+-->
+
 # Gustavo's Private Dotfiles
 
 Private backup and restore kit for this machine's desktop setup, with the Hyprland layer promoted to a real Home Manager source of truth.
