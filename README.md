@@ -4,16 +4,40 @@ Owner: this README owns the narrative only. The config files own every value:
 versions, tuning numbers and package names live in .config/, manifests/ and
 scripts/, and are never copied here. Docs index and write rules: AGENTS.md.
 -->
-# dotfiles
+# dotfiles: Omarchy and Hyprland setup on Arch Linux (Dell G15)
 
 ![The desktop: ASCII Paper wallpaper, Omarchy bar, nothing else](screenshots/desktop.png)
 
 ![Four seconds of the Drift wallpaper, recorded from the running setup](screenshots/drift.gif)
 
-Omarchy on Arch Linux, Hyprland in Lua mode, on a Dell G15 5525. The Radeon 680M drives
-the laptop panel, the RTX 3050 owns the HDMI port. The wallpaper is not a video: it is
-[ASCII Paper](https://cyoren.github.io/asciipaper/), an animated ASCII renderer running as its own
-Wayland background layer.
+Personal dotfiles and Linux desktop setup (a Hyprland rice) by Gustavo Marcelino
+(medhub): Omarchy on Arch Linux, Hyprland in Lua mode, on a Dell G15 5525. The Radeon
+680M drives the laptop panel, the RTX 3050 owns the HDMI port. The wallpaper is not a
+video: it is [ASCII Paper](https://cyoren.github.io/asciipaper/), an animated ASCII
+renderer running as its own Wayland background layer.
+
+Steal the parts you like: a glassy Quickshell bar layout with custom widgets, Hyprland
+Lua config (monitors, gestures, bindings, plugins built from source), terminal configs
+(kitty, alacritty, ghostty, foot), Neovim (LazyVim), tmux, btop and starship prompt,
+shell startup files, package manifests, and a restore script with dry run and backups.
+The full restore flow is at the bottom. If you only came for the animated ASCII
+wallpaper, start with [ASCII Paper](https://cyoren.github.io/asciipaper/) and the
+open source engine, [cYoren/asciipaper-engine](https://github.com/cYoren/asciipaper-engine).
+
+## Highlights
+
+- **Animated ASCII wallpaper** as a Wayland background layer, GPU rendered, pauses
+  under fullscreen windows, 9 fps when idle.
+- **Hyprland in Lua mode:** monitors, native touchpad gestures, bindings, look and
+  feel, autostart, and compositor plugins built from source (autoscroll, kinetic
+  scroll, touch gestures).
+- **Omarchy bar:** glassy Quickshell bar with system stats, weather and a world clock
+  widget, plus shell plugins for Alt+Tab previews and a Mission Control overview.
+- **Hybrid GPU laptop tuning:** AMD iGPU for the panel and video decode, NVIDIA RTX
+  3050 for HDMI, with the known sharp edges documented below.
+- **Reproducible restore:** package manifests plus `scripts/restore.sh`, which overlays
+  only the paths in this repo, never deletes unrelated files, and backs up every file
+  it replaces.
 
 ## The wallpaper
 
@@ -200,3 +224,8 @@ private keys, browser data or other credentials to this public repository.
 `archive/debian-plasma-hyprland-nix/` is the previous Debian setup: KDE Plasma, Hyprland through Nix
 Home Manager, its own manifests and the older ASCII wallpapers. Its README describes that restore
 flow. Nothing in it is active on this machine.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Copyright Gustavo Marcelino (medhub). Third party plugins
+and tools keep their own licenses, see Mine and not mine above.
